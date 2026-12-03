@@ -201,6 +201,7 @@ def get_available_slots(conn, selected_date):
     }
 
     slots = []
+
     current = datetime.combine(parsed_date, OPENING_TIME)
     closing = datetime.combine(parsed_date, CLOSING_TIME)
 
@@ -528,6 +529,13 @@ def reschedule_appointment(
             data.new_date,
         )
 
+        # The appointment's current slot should not block itself.
+        if (
+            appointment["appointment_date"] == data.new_date
+            and appointment["appointment_time"][:5] == data.new_time
+        ):
+            slots.append(data.new_time)
+
         if data.new_time not in slots:
             raise HTTPException(
                 status_code=409,
@@ -671,6 +679,16 @@ def create_handoff(data: HandoffCreate):
     conn = get_db()
 
     try:
+        customer = verify_customer(
+            conn,
+            data.phone,
+            None,
+        )
+
+        # A support request is still recorded if the customer
+        # has not provided a verification code in this workflow.
+        # The phone number and summary are stored for staff review.
+
         conn.execute(
             """
             INSERT INTO human_handoffs
@@ -1068,7 +1086,7 @@ def local_understand_message(message):
 
 
 # ---------------------------------------------------------
-# AI ASSISTANT ENDPOINT
+# AI ASSISTANT ENDPOINT - MULTI-TURN CONVERSATION
 # ---------------------------------------------------------
 
 @app.post("/api/assistant/understand")
@@ -1087,8 +1105,31 @@ def understand_message(data: AssistantMessage):
             detail="Message is too long.",
         )
 
-    result = local_understand_message(message)
+    # Read recent user messages from conversation history.
+    history = getattr(data, "history", []) or []
 
+    previous_user_messages = []
+
+    for item in history[-10:]:
+        if not isinstance(item, dict):
+            continue
+
+        if (
+            item.get("role") == "user"
+            and isinstance(item.get("content"), str)
+        ):
+            previous_user_messages.append(
+                item["content"].strip()
+            )
+
+    # Combine previous user messages with the latest message.
+    combined_message = " ".join(
+        previous_user_messages + [message]
+    )
+
+    result = local_understand_message(combined_message)
+
+    # Verify requested slot against the database.
     if (
         result.get("intent") == "book"
         and result.get("ready_to_confirm")

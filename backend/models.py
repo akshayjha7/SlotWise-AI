@@ -34,5 +34,8 @@ class HandoffCreate(BaseModel):
     summary: str = Field(min_length=5, max_length=1000)
 
 
+
+
 class AssistantMessage(BaseModel):
     message: str = Field(min_length=2, max_length=1000)
+    history: list[dict] = Field(default_factory=list)
